@@ -12,10 +12,10 @@ A Holland (RIASEC) career adviser — answer 48 quick questions, get your person
 - Progress tracking through the questionnaire; retake anytime
 - Streaming replies with a stop button; dark/light theme
 - Installable PWA with offline cache
-- 6 languages: English, 中文, हिन्दी, Español, Français, Bahasa Indonesia
+- 12 languages: English, 中文, हिन्दी, Español, Français, Bahasa Indonesia, Português, Русский, العربية, 日本語, 한국어, Tiếng Việt
 
 ## Languages
-English, 中文, हिन्दी, Español, Français, Bahasa Indonesia — pick a language in the topbar.
+English, 中文, हिन्दी, Español, Français, Bahasa Indonesia, Português, Русский, العربية, 日本語, 한국어, Tiếng Việt — pick a language in the topbar.
 
 ## AI configuration (BYOK)
 - OpenAI-compatible chat-completions endpoint; enter base URL, API key and model in AI settings
@@ -32,7 +32,7 @@ python3 -m http.server 8000
 ## Structure
 ```
 riasec-ai/
-├── index.html … id.html   # one page per language
+├── index.html … vn.html   # one page per language
 ├── style.css              # all styles
 ├── app.js                 # application logic (ES module)
 ├── i18n.js                # dictionaries + t()/applyStaticI18n()
