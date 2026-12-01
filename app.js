@@ -19,6 +19,7 @@ const AI_REPLY_LANG='LANGUAGE: Always write your entire reply in '+AI_LANG_NAME+
 
 applyStaticI18n();
 
+/** Application entry point: wires everything up once the module loads. */
 (function(){
 'use strict';
 
@@ -46,7 +47,17 @@ const DIM_ORDER = ['R','I','A','S','E','C'];
 
 // UI-facing dimension names/blurbs come from i18n; DIMS above keeps the
 // English framework names for the English-only AI prompts below.
+/**
+ * Localized display name of a RIASEC dimension.
+ * @param {string} c - dimension letter (R, I, A, S, E, C)
+ * @returns {string} translated dimension name
+ */
 const dimName = (c) => t('dim.' + c + '.name');
+/**
+ * Localized one-line description of a RIASEC dimension.
+ * @param {string} c - dimension letter (R, I, A, S, E, C)
+ * @returns {string} translated dimension blurb
+ */
 const dimBlurb = (c) => t('dim.' + c + '.blurb');
 
 // 8 Likert items per dimension (1–5); order is shuffled per attempt
@@ -142,16 +153,48 @@ const S = {
 /* ------------------------------------------------------------------ */
 /* Helpers                                                            */
 /* ------------------------------------------------------------------ */
+/**
+ * Query a single element, defaulting to the whole document.
+ * @param {string} sel - CSS selector
+ * @param {ParentNode} [root] - optional search scope
+ * @returns {Element|null} first matching element, or null
+ */
 const $ = (sel, root) => (root || document).querySelector(sel);
+/**
+ * Query all matching elements into a real array.
+ * @param {string} sel - CSS selector
+ * @param {ParentNode} [root] - optional search scope
+ * @returns {Element[]} matching elements
+ */
 const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+/**
+ * HTML-escape a value before it is interpolated into markup.
+ * @param {*} s - value to escape (null/undefined become empty string)
+ * @returns {string} HTML-safe string
+ */
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+/**
+ * Generate a short unique id for messages and DOM nodes.
+ * @returns {string} random+timestamp id
+ */
 const uid = () => Math.random().toString(36).slice(2,8) + Date.now().toString(36).slice(-4);
 
+/**
+ * Persist app state (config, theme, answers, chat) to localStorage.
+ * @returns {void}
+ * @sideeffect writes LS_KEY; retries without messages if storage is full
+ */
 function save(){
   const payload = { cfg:S.cfg, theme:S.theme, answers:S.answers, order:S.order, qIndex:S.qIndex, result:S.result, messages:S.messages };
   try { localStorage.setItem(LS_KEY, JSON.stringify(payload)); }
   catch(e){ try { localStorage.setItem(LS_KEY, JSON.stringify(Object.assign({}, payload, { messages:[] }))); } catch(e2){} }
 }
+/**
+ * Restore state from localStorage, re-validating every field — stored JSON
+ * can be stale, hand-edited, or written by an older version.
+ * @returns {void}
+ * @sideeffect mutates S
+ */
 function load(){
   let d = null;
   try { d = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); } catch(e){ d = null; }
@@ -169,12 +212,22 @@ function load(){
   }
 }
 
+/**
+ * Fisher-Yates shuffle of a copy of an array.
+ * @param {Array} arr - items to shuffle
+ * @returns {Array} new shuffled array (input untouched)
+ */
 function shuffle(arr){
   const a = arr.slice();
   for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; }
   return a;
 }
 
+/**
+ * Score all answers into RIASEC percentages, then derive the top-3 code.
+ * @returns {object} result {scores, pct, counts, code, sorted}
+ * @sideeffect sets S.result
+ */
 function computeResult(){
   const scores = {R:0,I:0,A:0,S:0,E:0,C:0};
   const counts = {R:0,I:0,A:0,S:0,E:0,C:0};
@@ -197,6 +250,11 @@ function computeResult(){
   return S.result;
 }
 
+/**
+ * One-line i18n summary of a result (code + top themes).
+ * @param {object} r - result record from computeResult()
+ * @returns {string} localized summary string
+ */
 function resultSummary(r){
   const top = r.sorted.slice(0,3).map(c => dimName(c)).join(', ');
   return t('resume.summary', { code:r.code, themes: top });
@@ -205,8 +263,12 @@ function resultSummary(r){
 /* ------------------------------------------------------------------ */
 /* Endpoint helpers                                                   */
 /* ------------------------------------------------------------------ */
-// Accepts a bare host, host + /vN, or a full /chat/completions URL and
-// normalizes to the OpenAI chat-completions endpoint.
+/**
+ * Normalize a user-pasted endpoint (bare host, /vN, or full
+ * /chat/completions URL) into the OpenAI chat-completions URL.
+ * @param {string} raw - raw input value
+ * @returns {string} normalized endpoint URL, or '' when empty
+ */
 function resolveEndpoint(raw){
   let u = String(raw || '').trim().replace(/\s+/g,'');
   if(!u) return '';
@@ -215,6 +277,11 @@ function resolveEndpoint(raw){
   if(/\/v\d+[a-z0-9]*$/i.test(u)) return u + '/chat/completions';
   return u + '/v1/chat/completions';
 }
+/**
+ * Build request headers for the configured endpoint.
+ * @param {object} cfg - AI settings {baseUrl, apiKey, model, temperature}
+ * @returns {object} headers object with optional Bearer Authorization
+ */
 function authHeaders(cfg){
   const h = { 'Content-Type':'application/json' };
   if(cfg.apiKey && cfg.apiKey.trim()) h.Authorization = 'Bearer ' + cfg.apiKey.trim();
@@ -222,12 +289,26 @@ function authHeaders(cfg){
 }
 // TypeError from fetch almost always means DNS/CORS/offline — surface a
 // friendlier message than the raw "Failed to fetch".
+/**
+ * Map a thrown error to a localized, user-friendly message.
+ * @param {*} err - caught error (may carry .status/.message)
+ * @returns {string} localized error text
+ */
 function describeFetchError(err){
   if(err && err.name === 'AbortError') return t('err.stopped');
   if(err && err.status) return err.message;
   if(err instanceof TypeError) return t('err.unreachable');
   return (err && err.message) || t('err.generic');
 }
+/**
+ * POST a chat completion to the configured endpoint, streaming or not.
+ * Handles both SSE streams and plain-JSON replies from tolerant gateways.
+ * @param {Array} messages - OpenAI-style {role, content} messages
+ * @param {object} [opts] - {cfg, signal, maxTokens, stream, onDelta}
+ * @param {Function} [opts.onDelta] - called with cumulative text on each delta
+ * @returns {Promise<string>} full assistant reply text
+ * @throws {Error} localized message on HTTP, network, or empty-reply failure
+ */
 async function chat(messages, opts){
   opts = opts || {};
   const cfg = opts.cfg || S.cfg;
@@ -290,6 +371,12 @@ async function chat(messages, opts){
 /* ------------------------------------------------------------------ */
 /* Markdown render                                                    */
 /* ------------------------------------------------------------------ */
+/**
+ * Render a tiny markdown subset (escapes, `code`, **bold**, h4, ul/ol)
+ * to an HTML string. Anything unrecognized is emitted as <p>/<br>.
+ * @param {string} text - raw markdown text
+ * @returns {string} HTML markup
+ */
 function renderMd(text){
   const src = String(text||'');
   // escape
@@ -328,6 +415,11 @@ function renderMd(text){
 /* Views                                                              */
 /* ------------------------------------------------------------------ */
 const STAGE_ORDER = ['setup','quiz','result','chat'];
+/**
+ * Switch the visible stage view and update the progress step list.
+ * @param {string} name - 'setup' | 'quiz' | 'result' | 'chat'
+ * @returns {void}
+ */
 function showView(name){
   ['setupView','quizView','resultView','chatView'].forEach(id => { const el=$('#'+id); if(el) el.hidden = (id !== name+'View'); });
   const stageIdx = STAGE_ORDER.indexOf(name);
@@ -344,6 +436,11 @@ function showView(name){
 /* ------------------------------------------------------------------ */
 /* Setup                                                              */
 /* ------------------------------------------------------------------ */
+/**
+ * Reflect whether an endpoint+model are configured: pill visibility,
+ * status text, and setup-page button states.
+ * @returns {void}
+ */
 function updateStatusPill(){
   const pill = $('#statusPill'); const txt = $('#statusText');
   const ready = !!(S.cfg.baseUrl && S.cfg.model);
@@ -354,6 +451,11 @@ function updateStatusPill(){
   const cb = $('#connectBtn'); if(cb) cb.hidden = ready;
 }
 
+/**
+ * Show the resume card on the setup view: finished code, in-progress
+ * question count, or hidden when there is nothing to resume.
+ * @returns {void}
+ */
 function renderResume(){
   const card = $('#resumeCard');
   if(S.result){
@@ -373,6 +475,11 @@ function renderResume(){
 /* Quiz                                                               */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Render the current shuffled question: counter, dimension, Likert
+ * buttons, progress bar, and prev/next state.
+ * @returns {void}
+ */
 function renderQuestion(){
   const idx = S.qIndex;
   const qi = S.order[idx];
@@ -402,6 +509,11 @@ function renderQuestion(){
 /* ------------------------------------------------------------------ */
 /* Result                                                             */
 /* ------------------------------------------------------------------ */
+/**
+ * Render the result stage: code letters/title, per-dimension score
+ * cards with top-3 highlighting, and an empty recommendations box.
+ * @returns {void}
+ */
 function renderResult(){
   const r = S.result || computeResult();
   $('#codeLetters').textContent = r.code;
@@ -425,6 +537,11 @@ function renderResult(){
 /* ------------------------------------------------------------------ */
 /* Chat                                                               */
 /* ------------------------------------------------------------------ */
+/**
+ * Rebuild the chat thread markup from S.messages, appending a
+ * "thinking" bubble while a reply streams.
+ * @returns {void}
+ */
 function renderThread(){
   const el = $('#thread');
   if(!el) return;
@@ -448,6 +565,12 @@ function renderThread(){
   scrollBottom(false);
 }
 
+/**
+ * Scroll the chat thread to the latest message; defers to the next
+ * animation frame unless force is set (used after layout settles).
+ * @param {boolean} force - scroll synchronously instead of on rAF
+ * @returns {void}
+ */
 function scrollBottom(force){
   const el = $('#thread');
   if(!el) return;
@@ -455,6 +578,12 @@ function scrollBottom(force){
   else requestAnimationFrame(()=>{ el.scrollTop = el.scrollHeight; });
 }
 
+/**
+ * Append a user message and trigger an AI reply turn.
+ * @param {string} text - raw user input
+ * @returns {Promise<void>}
+ * @sideeffect pushes to S.messages, saves, opens settings if unconfigured
+ */
 async function sendMessage(text){
   const clean = String(text||'').trim();
   if(S.busy) return;
@@ -466,6 +595,12 @@ async function sendMessage(text){
   await runTurn();
 }
 
+/**
+ * Stream one assistant reply for the last user message. Handles abort
+ * (drops empty replies) and errors (banner text + empty-reply cleanup).
+ * @returns {Promise<void>}
+ * @sideeffect mutates S.messages/S.busy/S.error, saves, re-renders
+ */
 async function runTurn(){
   if(S.busy) return;
   const last = S.messages[S.messages.length-1];
@@ -485,6 +620,7 @@ async function runTurn(){
     if(!reply.text) throw new Error(t('err.emptyReply'));
   } catch(err){
     if(err && err.name==='AbortError'){
+      // user pressed stop: keep any partial text, drop the empty shell
       reply.text = String(reply.text||'').trim();
       if(!reply.text) S.messages.pop();
     } else {
@@ -502,6 +638,11 @@ async function runTurn(){
   }
 }
 
+/**
+ * Build the OpenAI message array: system prompt first, then the chat
+ * history with empty assistant messages filtered out.
+ * @returns {Array} messages for the API
+ */
 function buildApiMessages(){
   const out = [{ role:'system', content: systemPrompt() }];
   S.messages.forEach(m => {
@@ -511,10 +652,19 @@ function buildApiMessages(){
   return out;
 }
 
+/**
+ * Configured adviser display name, defaulting to 'Anna'.
+ * @returns {string} adviser name
+ */
 function adviserName(){
   const n = String((S.cfg && S.cfg.adviserName) || '').trim();
   return n || 'Anna';
 }
+/**
+ * Push the adviser name into the chat header, input aria-label, and
+ * re-render the thread so bubbles show the right name.
+ * @returns {void}
+ */
 function applyAdviserName(){
   const name = esc(adviserName());
   const tag = $('#chatTag'); if(tag) tag.textContent = adviserName();
@@ -522,6 +672,11 @@ function applyAdviserName(){
   const log = $('#thread'); if(log) renderThread();
 }
 
+/**
+ * Build the system prompt grounding the adviser in the user's RIASEC
+ * profile; includes the forced-reply-language directive.
+ * @returns {string} system prompt text (English-only by design)
+ */
 function systemPrompt(){
   const r = S.result;
   const name = adviserName();
@@ -551,6 +706,10 @@ function systemPrompt(){
   ].join('\n');
 }
 
+/**
+ * Toggle send/stop buttons based on busy state and input emptiness.
+ * @returns {void}
+ */
 function updateSend(){
   const ta = $('#chatInput');
   const send = $('#sendBtn'); const stop = $('#stopBtn');
@@ -558,8 +717,12 @@ function updateSend(){
   stop.hidden = !S.busy;
 }
 
-// Throttle streaming re-renders to ~12fps — full innerHTML rebuild per
-// token is too expensive on long threads.
+/**
+ * Throttle streaming re-renders to ~12fps — a full innerHTML rebuild
+ * per token is too expensive on long threads.
+ * @returns {void}
+ * @sideeffect sets a timeout that calls renderThread()
+ */
 let paintTimer = 0;
 function schedulePaint(){
   if(paintTimer) return;
@@ -569,6 +732,11 @@ function schedulePaint(){
 /* ------------------------------------------------------------------ */
 /* Settings                                                           */
 /* ------------------------------------------------------------------ */
+/**
+ * Apply S.theme to <html data-theme>, the theme-color meta, and the
+ * theme toggle's aria-label/title.
+ * @returns {void}
+ */
 function applyTheme(){
   const dark = S.theme === 'dark';
   document.documentElement.setAttribute('data-theme', dark?'dark':'light');
@@ -576,6 +744,10 @@ function applyTheme(){
   const btn = $('#themeBtn');
   if(btn){ const label = dark?t('theme.toLight'):t('theme.toDark'); btn.setAttribute('aria-label',label); btn.setAttribute('title',label); }
 }
+/**
+ * Populate and show the AI settings sheet from current config.
+ * @returns {void}
+ */
 function openSettings(){
   $('#cfgName').value = S.cfg.adviserName || 'Anna';
   $('#cfgUrl').value = S.cfg.baseUrl || '';
@@ -589,8 +761,22 @@ function openSettings(){
   $('#settingsSheet').hidden = false;
   setTimeout(()=>$('#cfgUrl').focus(), 60);
 }
+/**
+ * Hide the AI settings sheet.
+ * @returns {void}
+ */
 function closeSettings(){ $('#settingsSheet').hidden = true; }
+/**
+ * Show the normalized endpoint URL under the settings URL field.
+ * @returns {void}
+ */
 function updateResolved(){ const raw=$('#cfgUrl').value.trim(); $('#cfgResolved').textContent = raw ? resolveEndpoint(raw) : '—'; }
+/**
+ * Read and sanitize the settings form into a config object: https://
+ * is prepended to bare hosts and adviserName is capped at 24 chars
+ * because it is interpolated into prompts.
+ * @returns {object} config {baseUrl, apiKey, model, temperature, adviserName}
+ */
 function readSettingsForm(){
   let url = $('#cfgUrl').value.trim();
   // Bare hostnames get https:// so users can paste "host/v1" directly.
@@ -598,7 +784,18 @@ function readSettingsForm(){
   // adviserName is capped at 24 chars since it is interpolated into prompts.
   return { baseUrl:url.replace(/\/+$/,''), apiKey:$('#cfgKey').value.trim(), model:$('#cfgModel').value.trim(), temperature:Number($('#cfgTemp').value), adviserName:($('#cfgName').value.trim() || 'Anna').slice(0,24) };
 }
+/**
+ * Show a test/list-models status line in the settings sheet.
+ * @param {string} msg - status text
+ * @param {string} [kind] - 'ok' or 'bad' for styling
+ * @returns {void}
+ */
 function setTest(msg,kind){ const el=$('#testResult'); el.textContent=msg; el.className='testResult'+(kind?' '+kind:''); }
+/**
+ * Send a one-word ping to the endpoint/model entered in settings and
+ * report success or the localized error.
+ * @returns {Promise<void>}
+ */
 async function testConnection(){
   const cfg = readSettingsForm();
   if(!cfg.baseUrl || !cfg.model){ setTest(t('settings.testNeedBoth'),'bad'); return; }
@@ -606,6 +803,11 @@ async function testConnection(){
   try { const out = await chat([{role:'user',content:'Reply with exactly one word: ready'}], {stream:false, cfg, maxTokens:12}); setTest(t('settings.connected', { reply: String(out).trim().slice(0,60) }),'ok'); }
   catch(err){ setTest(describeFetchError(err),'bad'); }
 }
+/**
+ * Query the endpoint's /models list and render clickable model chips
+ * that fill the model field on click.
+ * @returns {Promise<void>}
+ */
 async function fetchModels(){
   const cfg = readSettingsForm();
   if(!cfg.baseUrl){ setTest(t('settings.needUrl'),'bad'); return; }
@@ -627,6 +829,11 @@ async function fetchModels(){
 /* ------------------------------------------------------------------ */
 /* Toast                                                              */
 /* ------------------------------------------------------------------ */
+/**
+ * Show a transient toast message at the bottom of the page.
+ * @param {string} msg - message text
+ * @returns {void}
+ */
 function toast(msg){
   const el = document.createElement('div'); el.className='toast'; el.textContent=msg;
   document.body.appendChild(el); setTimeout(()=>el.remove(), 2600);
@@ -635,6 +842,11 @@ function toast(msg){
 /* ------------------------------------------------------------------ */
 /* Wiring                                                             */
 /* ------------------------------------------------------------------ */
+/**
+ * Attach all event listeners (navigation, quiz, chat, settings, theme).
+ * Called once at init; all handlers mutate S and re-render.
+ * @returns {void}
+ */
 function wire(){
   $('#brandHome').addEventListener('click', ()=> showView('setup'));
   $('#startBtn').addEventListener('click', () => {
@@ -655,6 +867,7 @@ function wire(){
     if(S.qIndex>0){ S.qIndex--; save(); renderQuestion(); }
   });
   $('#nextBtn').addEventListener('click', () => {
+    // answers are indexed by question id; S.order maps display position → id
     if(S.answers[S.order[S.qIndex]] == null) return;
     if(S.qIndex < QUESTIONS.length-1){ S.qIndex++; save(); renderQuestion(); }
     else {
@@ -709,6 +922,11 @@ function wire(){
   document.addEventListener('keydown', (e)=>{ if(e.key==='Escape' && !$('#settingsSheet').hidden) closeSettings(); });
 }
 
+/**
+ * One-shot streamed call (outside the chat thread) that embeds the
+ * scores in a prompt and renders career recommendations as markdown.
+ * @returns {Promise<void>}
+ */
 async function getRecommendations(){
   if(!S.cfg.baseUrl || !S.cfg.model){ toast(t('toast.noEndpoint')); openSettings(); return; }
   const r = S.result;
@@ -733,6 +951,10 @@ async function getRecommendations(){
   }
 }
 
+/**
+ * Render the six RIASEC dimension cards on the setup view.
+ * @returns {void}
+ */
 function renderDims(){
   const grid = document.getElementById('dimGrid');
   if(!grid) return;
@@ -773,6 +995,11 @@ else { showView('setup'); }
     const langFull = langBtn.querySelector('.lang-full');
     const langCode = langBtn.querySelector('.lang-code');
     const curFile = location.pathname.split('/').pop() || 'index.html';
+    /**
+     * Highlight the language menu item matching the current HTML file
+     * and sync the button's short/full labels.
+     * @returns {void}
+     */
     const markLang = () => {
       langItems.forEach(li => {
         const on = li.dataset.value === curFile;
@@ -780,6 +1007,10 @@ else { showView('setup'); }
         if (on) { langFull.textContent = li.dataset.full; langCode.textContent = li.dataset.code; }
       });
     };
+    /**
+     * Close the language dropdown and reset its aria-expanded state.
+     * @returns {void}
+     */
     const closeLang = () => { langMenu.hidden = true; langBtn.setAttribute('aria-expanded', 'false'); };
     markLang();
     langBtn.addEventListener('click', e => {
@@ -794,6 +1025,10 @@ else { showView('setup'); }
   }
 
   /* ---------- Share ---------- */
+  /**
+   * Share the page via the Web Share API, falling back to clipboard copy.
+   * @returns {Promise<void>}
+   */
   async function sharePage(){
     const data = { title: document.title, url: location.href };
     try {
@@ -815,6 +1050,10 @@ else { showView('setup'); }
   const contactStatus = document.getElementById('contactStatus');
   const cfSend = document.getElementById('cfSend');
 
+  /**
+   * Hide the contact dialog.
+   * @returns {void}
+   */
   function closeContact(){ if (contactSheet) contactSheet.hidden = true; }
   document.querySelectorAll('[data-contact-open]').forEach(btn => btn.addEventListener('click', () => {
     if (!contactSheet) return;
@@ -829,6 +1068,12 @@ else { showView('setup'); }
   if (contactForm) contactForm.addEventListener('submit', async ev => {
     ev.preventDefault();
     if (cfSend.disabled) return;
+    /**
+     * Show a status line inside the contact dialog.
+     * @param {string} msg - status text
+     * @param {boolean} ok - true for success styling, false for error
+     * @returns {void}
+     */
     const status = (msg, ok) => {
       contactStatus.hidden = false;
       contactStatus.textContent = msg;
